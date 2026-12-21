@@ -1,17 +1,17 @@
 (function () {
-  const { findByProps, findByName } = vendetta.metro;
-  const { after } = vendetta.patcher;
+  const { findByProps, findByName, findAllByProps } = vendetta.metro;
+  const { after, before } = vendetta.patcher;
   const { registerCommand } = vendetta.commands;
   const { showToast } = vendetta.ui.toasts;
   const { getAssetIDByName } = vendetta.ui.assets;
-  const { StatusBar } = vendetta.metro.common.ReactNative;
+  const { ReactNative } = vendetta.metro.common;
+  const { StatusBar, View } = ReactNative;
 
   let isFullScreen = false;
   let unpatches = [];
 
   const ChannelStore = findByProps("getChannel", "getDMFromUserId");
   const SelectedChannelStore = findByProps("getChannelId", "getVoiceChannelId");
-  const HeaderModule = findByName("Header", false) || findByProps("HeaderTitle");
 
   function isCurrentChannelDM() {
     const channelId = SelectedChannelStore?.getChannelId?.();
@@ -24,7 +24,7 @@
     isFullScreen = typeof forceState === "boolean" ? forceState : !isFullScreen;
 
     if (StatusBar?.setHidden) {
-      StatusBar.setHidden(isFullScreen, "slide");
+      StatusBar.setHidden(isFullScreen, "none");
     }
 
     showToast(
@@ -33,46 +33,88 @@
     );
   }
 
+  function hideElement(res) {
+    if (!res?.props) return res;
+    res.props.style = [
+      res.props.style,
+      {
+        height: 0,
+        minHeight: 0,
+        maxHeight: 0,
+        paddingTop: 0,
+        paddingBottom: 0,
+        marginTop: 0,
+        opacity: 0,
+        overflow: "hidden",
+        display: "none",
+      },
+    ];
+    return res;
+  }
+
   return {
     onLoad() {
-      const unregisterCmd = registerCommand({
-        name: "fullscreen",
-        displayName: "fullscreen",
-        description: "Toggle full-screen mode for your current DM",
-        displayDescription: "Toggle full-screen mode for your current DM",
-        options: [],
-        applicationId: "-1",
-        inputType: 1,
-        type: 1,
-        execute: () => {
-          toggleFullScreen();
-        },
-      });
-      unpatches.push(unregisterCmd);
+      // 1. Register /fullscreen command
+      unpatches.push(
+        registerCommand({
+          name: "fullscreen",
+          displayName: "fullscreen",
+          description: "Toggle full-screen mode for your current DM",
+          displayDescription: "Toggle full-screen mode for your current DM",
+          options: [],
+          applicationId: "-1",
+          inputType: 1,
+          type: 1,
+          execute: () => toggleFullScreen(),
+        })
+      );
 
-      if (HeaderModule?.default) {
-        const unpatchHeader = after("default", HeaderModule, (_, res) => {
-          if (!isFullScreen || !isCurrentChannelDM() || !res?.props) return res;
+      // 2. Patch all modern Discord iOS header candidates
+      const headerCandidates = [
+        findByName("Header", false),
+        findByName("NavigationBar", false),
+        findByName("ChatHeader", false),
+        findByProps("HeaderTitle"),
+        findByProps("ScreenStackHeaderConfig"),
+      ].filter(Boolean);
 
-          res.props.style = [
-            res.props.style,
-            {
-              height: 0,
-              minHeight: 0,
-              opacity: 0,
-              overflow: "hidden",
-              display: "none",
-            },
-          ];
-          return res;
-        });
-        unpatches.push(unpatchHeader);
+      for (const mod of headerCandidates) {
+        if (typeof mod?.default === "function") {
+          unpatches.push(
+            after("default", mod, (_, res) => {
+              if (!isFullScreen || !isCurrentChannelDM()) return res;
+              return hideElement(res);
+            })
+          );
+        }
+      }
+
+      // 3. Intercept React Native View renders that carry header/navigation testIDs or accessibilityLabels
+      if (View?.render) {
+        unpatches.push(
+          after("render", View, (_, res) => {
+            if (!isFullScreen || !isCurrentChannelDM() || !res?.props) return res;
+
+            const testID = String(res.props.testID || "").toLowerCase();
+            const label = String(res.props.accessibilityLabel || "").toLowerCase();
+
+            if (
+              testID.includes("header") ||
+              testID.includes("navigation-bar") ||
+              testID.includes("chat-header") ||
+              label.includes("navigation bar")
+            ) {
+              return hideElement(res);
+            }
+            return res;
+          })
+        );
       }
     },
 
     onUnload() {
       if (StatusBar?.setHidden) {
-        StatusBar.setHidden(false, "slide");
+        StatusBar.setHidden(false, "none");
       }
       isFullScreen = false;
       for (const unpatch of unpatches) {
