@@ -1,0 +1,14 @@
+{
+  "name": "FullScreenDMs",
+  "description": "Adds a /fullscreen slash command to hide the status bar and top header in DMs.",
+  "authors": [
+    {
+      "name": "Custom",
+      "id": "000000000000000000"
+    }
+  ],
+  "main": "index.js",
+  "vendetta": {
+    "icon": "ic_fullscreen"
+  }
+}
